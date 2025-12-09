@@ -1,5 +1,5 @@
 /**
- * 逆地理编码 - 将 GPS 坐标转换为地址
+ * 地理编码服务
  * 使用 Nominatim (OpenStreetMap) API
  */
 
@@ -7,6 +7,18 @@ interface ReverseGeocodeResult {
   location: string
   city?: string
   country?: string
+}
+
+interface ForwardGeocodeResult {
+  latitude: number
+  longitude: number
+  displayName: string
+}
+
+interface BrowserLocationResult {
+  latitude: number
+  longitude: number
+  accuracy: number
 }
 
 /**
@@ -93,4 +105,97 @@ export async function reverseGeocode(
     console.error('Reverse geocoding failed:', error)
     return null
   }
+}
+
+/**
+ * 正向地理编码 - 将地址文本转换为 GPS 坐标
+ * @param address 地址文本
+ * @returns 坐标信息
+ */
+export async function forwardGeocode(
+  address: string
+): Promise<ForwardGeocodeResult | null> {
+  try {
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/search?` +
+        `format=json&q=${encodeURIComponent(address)}&limit=1&accept-language=zh-CN`,
+      {
+        headers: {
+          'User-Agent': 'CityLens/1.0',
+        },
+      }
+    )
+
+    if (!response.ok) {
+      throw new Error(`Geocoding failed: ${response.status}`)
+    }
+
+    const data = await response.json()
+
+    if (!data || data.length === 0) {
+      return null
+    }
+
+    const result = data[0]
+    return {
+      latitude: parseFloat(result.lat),
+      longitude: parseFloat(result.lon),
+      displayName: result.display_name,
+    }
+  } catch (error) {
+    console.error('Forward geocoding failed:', error)
+    return null
+  }
+}
+
+/**
+ * 获取浏览器当前位置
+ * @param options 定位选项
+ * @returns 位置信息
+ */
+export function getBrowserLocation(
+  options?: PositionOptions
+): Promise<BrowserLocationResult> {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('浏览器不支持定位功能'))
+      return
+    }
+
+    const positionOptions: PositionOptions = {
+      enableHighAccuracy: true,
+      timeout: 10000,
+      maximumAge: 60000,
+    }
+
+    if (options) {
+      Object.assign(positionOptions, options)
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        resolve({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+        })
+      },
+      (error) => {
+        switch (error.code) {
+          case error.PERMISSION_DENIED:
+            reject(new Error('定位权限被拒绝，请在浏览器设置中允许定位'))
+            break
+          case error.POSITION_UNAVAILABLE:
+            reject(new Error('无法获取位置信息'))
+            break
+          case error.TIMEOUT:
+            reject(new Error('定位超时，请重试'))
+            break
+          default:
+            reject(new Error('定位失败'))
+        }
+      },
+      positionOptions
+    )
+  })
 }

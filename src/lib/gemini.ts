@@ -21,6 +21,59 @@ function getGeminiClient() {
   return new GoogleGenAI({ apiKey })
 }
 
+// 重试配置
+const RETRY_CONFIG = {
+  maxRetries: 3,
+  initialDelayMs: 1000,
+  maxDelayMs: 10000,
+  backoffMultiplier: 2,
+}
+
+/**
+ * 带重试的异步函数执行器
+ */
+async function withRetry<T>(
+  fn: () => Promise<T>,
+  options: {
+    maxRetries?: number
+    initialDelayMs?: number
+    maxDelayMs?: number
+    backoffMultiplier?: number
+    onRetry?: (attempt: number, error: Error) => void
+  } = {}
+): Promise<T> {
+  const {
+    maxRetries = RETRY_CONFIG.maxRetries,
+    initialDelayMs = RETRY_CONFIG.initialDelayMs,
+    maxDelayMs = RETRY_CONFIG.maxDelayMs,
+    backoffMultiplier = RETRY_CONFIG.backoffMultiplier,
+    onRetry,
+  } = options
+
+  let lastError: Error = new Error('Unknown error')
+  let delay = initialDelayMs
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn()
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error))
+
+      if (attempt === maxRetries) {
+        break
+      }
+
+      onRetry?.(attempt, lastError)
+
+      // 等待后重试
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      delay = Math.min(delay * backoffMultiplier, maxDelayMs)
+    }
+  }
+
+  throw lastError
+}
+
 // 兴趣点维度映射
 const FOCUS_AREA_PROMPTS: Record<FocusAreaId, { priority: string; guidance: string }> = {
   architecture: {
@@ -167,76 +220,105 @@ export async function analyzeStreetScene(
   // 准备图片数据
   const imageData = imageBase64.replace(/^data:image\/\w+;base64,/, '')
 
-  // 调用 Gemini 3 Pro API
-  const response = await client.models.generateContent({
-    model: GEMINI_3_PRO,
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          { text: prompt },
+  // 使用重试机制调用 API 并解析响应
+  return withRetry(
+    async () => {
+      // 调用 Gemini 3 Pro API
+      const response = await client.models.generateContent({
+        model: GEMINI_3_PRO,
+        contents: [
           {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: imageData,
-            },
+            role: 'user',
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType: 'image/jpeg',
+                  data: imageData,
+                },
+              },
+            ],
           },
         ],
-      },
-    ],
-    config: {
-      temperature: 0.7,
-      topP: 0.95,
-      maxOutputTokens: 10000,
+        config: {
+          temperature: 0.7,
+          topP: 0.95,
+          maxOutputTokens: 10000,
+        },
+      })
+
+      const text = response.text || ''
+
+      // 如果响应为空，抛出错误触发重试
+      if (!text.trim()) {
+        throw new Error('AI 返回空响应')
+      }
+
+      // 解析 JSON 响应
+      // 尝试提取 JSON（处理可能的 markdown 代码块）
+      let jsonStr = text
+      const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/)
+      if (jsonMatch) {
+        jsonStr = jsonMatch[1]
+      }
+
+      // 尝试找到 JSON 对象的开始和结束
+      const jsonStartIndex = jsonStr.indexOf('{')
+      const jsonEndIndex = jsonStr.lastIndexOf('}')
+      if (jsonStartIndex !== -1 && jsonEndIndex !== -1) {
+        jsonStr = jsonStr.slice(jsonStartIndex, jsonEndIndex + 1)
+      }
+
+      try {
+        const parsed = JSON.parse(jsonStr.trim())
+
+        // 验证必要字段存在
+        if (!parsed.details || !Array.isArray(parsed.details)) {
+          throw new Error('响应缺少 details 字段')
+        }
+
+        // 转换 details，将 box_2d 数组转为 boundingBox 对象
+        const details = (parsed.details || []).map((detail: {
+          id: number
+          name: string
+          positionHint: string
+          box_2d?: [number, number, number, number]
+          phenomenon: string
+          reason: string
+          knowledge: string
+        }) => ({
+          id: detail.id,
+          name: detail.name,
+          positionHint: detail.positionHint,
+          phenomenon: detail.phenomenon,
+          reason: detail.reason,
+          knowledge: detail.knowledge,
+          boundingBox: detail.box_2d ? {
+            yMin: detail.box_2d[0],
+            xMin: detail.box_2d[1],
+            yMax: detail.box_2d[2],
+            xMax: detail.box_2d[3],
+          } : undefined,
+        }))
+
+        return {
+          details,
+          summary: parsed.summary || '',
+          userFeelingResponse: parsed.userFeelingResponse,
+        }
+      } catch (parseError) {
+        console.error('Failed to parse Gemini response:', text.slice(0, 500))
+        throw new Error('AI 返回格式错误')
+      }
     },
-  })
-
-  const text = response.text || ''
-
-  // 解析 JSON 响应
-  try {
-    // 尝试提取 JSON（处理可能的 markdown 代码块）
-    let jsonStr = text
-    const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/)
-    if (jsonMatch) {
-      jsonStr = jsonMatch[1]
+    {
+      maxRetries: 3,
+      initialDelayMs: 1000,
+      onRetry: (attempt, error) => {
+        console.log(`Analysis retry attempt ${attempt}/3: ${error.message}`)
+      },
     }
-
-    const parsed = JSON.parse(jsonStr.trim())
-
-    // 转换 details，将 box_2d 数组转为 boundingBox 对象
-    const details = (parsed.details || []).map((detail: {
-      id: number
-      name: string
-      positionHint: string
-      box_2d?: [number, number, number, number]
-      phenomenon: string
-      reason: string
-      knowledge: string
-    }) => ({
-      id: detail.id,
-      name: detail.name,
-      positionHint: detail.positionHint,
-      phenomenon: detail.phenomenon,
-      reason: detail.reason,
-      knowledge: detail.knowledge,
-      boundingBox: detail.box_2d ? {
-        yMin: detail.box_2d[0],
-        xMin: detail.box_2d[1],
-        yMax: detail.box_2d[2],
-        xMax: detail.box_2d[3],
-      } : undefined,
-    }))
-
-    return {
-      details,
-      summary: parsed.summary || '',
-      userFeelingResponse: parsed.userFeelingResponse,
-    }
-  } catch {
-    console.error('Failed to parse Gemini response:', text)
-    throw new Error('AI 返回格式错误，请重试')
-  }
+  )
 }
 
 // 标注 Prompt 模板

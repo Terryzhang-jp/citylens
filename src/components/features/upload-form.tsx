@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import { MapPin, Clock, MessageSquare, Loader2, Sparkles, Focus, HelpCircle } from 'lucide-react'
+import { MapPin, Clock, MessageSquare, Loader2, Sparkles, Focus, HelpCircle, LocateFixed } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { ImageUploader, type ImageMetadata } from './image-uploader'
 import { FocusSelector } from './focus-selector'
 import { validateLocation } from '@/lib/validators'
-import { reverseGeocode } from '@/lib/geocoding'
+import { reverseGeocode, getBrowserLocation } from '@/lib/geocoding'
 import { toast } from 'sonner'
 import type { FocusAreaId } from '@/types'
 
@@ -17,6 +17,8 @@ interface UploadFormProps {
   onSubmit: (data: {
     imageBase64: string
     location: string
+    latitude?: number
+    longitude?: number
     takenAt?: string
     userFeeling?: string
     focusAreas?: FocusAreaId[]
@@ -28,11 +30,14 @@ interface UploadFormProps {
 export function UploadForm({ onSubmit, isLoading }: UploadFormProps) {
   const [imageBase64, setImageBase64] = useState<string | null>(null)
   const [location, setLocation] = useState('')
+  const [latitude, setLatitude] = useState<number | undefined>()
+  const [longitude, setLongitude] = useState<number | undefined>()
   const [takenAt, setTakenAt] = useState('')
   const [userFeeling, setUserFeeling] = useState('')
   const [focusAreas, setFocusAreas] = useState<FocusAreaId[]>([])
   const [customQuestion, setCustomQuestion] = useState('')
   const [isGeocodingLocation, setIsGeocodingLocation] = useState(false)
+  const [isGettingBrowserLocation, setIsGettingBrowserLocation] = useState(false)
 
   // 处理图片元数据提取
   const handleMetadataExtracted = useCallback(async (metadata: ImageMetadata) => {
@@ -42,8 +47,10 @@ export function UploadForm({ onSubmit, isLoading }: UploadFormProps) {
       toast.success('已自动识别拍摄时间')
     }
 
-    // 如果有 GPS 坐标，进行逆地理编码获取地址
+    // 如果有 GPS 坐标，保存并进行逆地理编码获取地址
     if (metadata.latitude && metadata.longitude) {
+      setLatitude(metadata.latitude)
+      setLongitude(metadata.longitude)
       setIsGeocodingLocation(true)
       try {
         const result = await reverseGeocode(metadata.latitude, metadata.longitude)
@@ -56,6 +63,29 @@ export function UploadForm({ onSubmit, isLoading }: UploadFormProps) {
       } finally {
         setIsGeocodingLocation(false)
       }
+    }
+  }, [])
+
+  // 获取浏览器当前位置
+  const handleGetBrowserLocation = useCallback(async () => {
+    setIsGettingBrowserLocation(true)
+    try {
+      const position = await getBrowserLocation()
+      setLatitude(position.latitude)
+      setLongitude(position.longitude)
+
+      // 逆地理编码获取地址
+      const result = await reverseGeocode(position.latitude, position.longitude)
+      if (result?.location) {
+        setLocation(result.location)
+        toast.success('已获取当前位置')
+      } else {
+        toast.success('已获取坐标，请手动输入地点名称')
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '获取位置失败')
+    } finally {
+      setIsGettingBrowserLocation(false)
     }
   }, [])
 
@@ -81,6 +111,8 @@ export function UploadForm({ onSubmit, isLoading }: UploadFormProps) {
     onSubmit({
       imageBase64,
       location: location.trim(),
+      latitude,
+      longitude,
       takenAt: takenAt || undefined,
       userFeeling: userFeeling.trim() || undefined,
       focusAreas: focusAreas.length > 0 ? focusAreas : undefined,
@@ -106,23 +138,40 @@ export function UploadForm({ onSubmit, isLoading }: UploadFormProps) {
         <Label htmlFor="location" className="text-base font-medium flex items-center gap-2">
           <MapPin className="w-4 h-4" />
           地点 <span className="text-destructive">*</span>
-          {isGeocodingLocation && (
+          {(isGeocodingLocation || isGettingBrowserLocation) && (
             <span className="text-xs text-muted-foreground font-normal flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
-              识别中...
+              {isGettingBrowserLocation ? '定位中...' : '识别中...'}
             </span>
           )}
         </Label>
-        <Input
-          id="location"
-          placeholder="如：东京 浅草、上海 武康路"
-          value={location}
-          onChange={(e) => setLocation(e.target.value)}
-          disabled={isLoading || isGeocodingLocation}
-          className="h-12"
-        />
+        <div className="flex gap-2">
+          <Input
+            id="location"
+            placeholder="如：东京 浅草、上海 武康路"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            disabled={isLoading || isGeocodingLocation || isGettingBrowserLocation}
+            className="h-12 flex-1"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="h-12 w-12 shrink-0"
+            onClick={handleGetBrowserLocation}
+            disabled={isLoading || isGeocodingLocation || isGettingBrowserLocation}
+            title="使用当前位置"
+          >
+            {isGettingBrowserLocation ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <LocateFixed className="w-5 h-5" />
+            )}
+          </Button>
+        </div>
         <p className="text-xs text-muted-foreground">
-          越详细的地点信息，AI 解读越准确。上传带 GPS 的照片可自动识别
+          越详细的地点信息，AI 解读越准确。点击定位按钮获取当前位置，或上传带 GPS 的照片自动识别
         </p>
       </div>
 
