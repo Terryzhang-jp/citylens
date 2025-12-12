@@ -6,6 +6,11 @@
 import type { AnalysisResult, FocusAreaId } from './index'
 
 /**
+ * 记录类型
+ */
+export type ReadingType = 'quick' | 'analyzed'
+
+/**
  * 数据库中的 reading 记录
  */
 export interface DbReading {
@@ -20,7 +25,8 @@ export interface DbReading {
   user_feeling: string | null
   focus_areas: FocusAreaId[] | null
   custom_question: string | null
-  analysis: AnalysisResult
+  reading_type: ReadingType
+  analysis: AnalysisResult | null
   is_public: boolean
   created_at: string
   updated_at: string
@@ -39,7 +45,8 @@ export interface CreateReadingInput {
   user_feeling?: string | null
   focus_areas?: FocusAreaId[] | null
   custom_question?: string | null
-  analysis: AnalysisResult
+  reading_type: ReadingType
+  analysis?: AnalysisResult | null
   is_public?: boolean
 }
 
@@ -70,7 +77,8 @@ export type Database = {
           user_feeling?: string | null
           focus_areas?: FocusAreaId[] | null
           custom_question?: string | null
-          analysis: AnalysisResult
+          reading_type: ReadingType
+          analysis?: AnalysisResult | null
           is_public?: boolean
           created_at?: string
           updated_at?: string
@@ -87,7 +95,8 @@ export type Database = {
           user_feeling?: string | null
           focus_areas?: FocusAreaId[] | null
           custom_question?: string | null
-          analysis?: AnalysisResult
+          reading_type?: ReadingType
+          analysis?: AnalysisResult | null
           is_public?: boolean
           updated_at?: string
         }

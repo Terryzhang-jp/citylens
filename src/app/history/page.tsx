@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Compass, ArrowLeft, MapPin, Calendar, Loader2, Trash2 } from 'lucide-react'
+import { Compass, ArrowLeft, MapPin, Calendar, Loader2, Trash2, Camera, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
@@ -119,10 +119,10 @@ export default function HistoryPage() {
           <Card className="border-dashed">
             <CardContent className="p-8 text-center">
               <p className="text-muted-foreground mb-4">
-                还没有分析记录
+                还没有观察记录
               </p>
               <Button onClick={() => router.push('/')}>
-                开始第一次分析
+                开始第一次记录
               </Button>
             </CardContent>
           </Card>
@@ -151,12 +151,26 @@ export default function HistoryPage() {
                   {/* 信息 */}
                   <CardContent className="flex-1 p-3 flex flex-col justify-between">
                     <div>
-                      <div className="flex items-center gap-1 text-sm text-muted-foreground mb-1">
-                        <MapPin className="w-3 h-3" />
-                        <span className="truncate">{reading.location_text}</span>
+                      <div className="flex items-center gap-2 mb-1">
+                        <div className="flex items-center gap-1 text-sm text-muted-foreground flex-1 min-w-0">
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{reading.location_text}</span>
+                        </div>
+                        {/* 记录类型标签 */}
+                        {reading.reading_type === 'quick' || !reading.analysis ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-muted text-muted-foreground shrink-0">
+                            <Camera className="w-3 h-3" />
+                            快速
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-primary/10 text-primary shrink-0">
+                            <Sparkles className="w-3 h-3" />
+                            分析
+                          </span>
+                        )}
                       </div>
                       <p className="text-sm line-clamp-2">
-                        {reading.analysis.summary}
+                        {reading.analysis?.summary || reading.user_feeling || reading.location_text}
                       </p>
                     </div>
 

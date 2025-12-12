@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { MapPin, Clock, MessageSquare, Loader2, Sparkles, Focus, HelpCircle, LocateFixed } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -25,19 +25,50 @@ interface UploadFormProps {
     customQuestion?: string
   }) => void
   isLoading: boolean
+  // 从相机传入的初始值
+  initialImage?: string
+  initialTakenAt?: string
+  initialLatitude?: number
+  initialLongitude?: number
 }
 
-export function UploadForm({ onSubmit, isLoading }: UploadFormProps) {
-  const [imageBase64, setImageBase64] = useState<string | null>(null)
+export function UploadForm({
+  onSubmit,
+  isLoading,
+  initialImage,
+  initialTakenAt,
+  initialLatitude,
+  initialLongitude,
+}: UploadFormProps) {
+  const [imageBase64, setImageBase64] = useState<string | null>(initialImage || null)
   const [location, setLocation] = useState('')
-  const [latitude, setLatitude] = useState<number | undefined>()
-  const [longitude, setLongitude] = useState<number | undefined>()
-  const [takenAt, setTakenAt] = useState('')
+  const [latitude, setLatitude] = useState<number | undefined>(initialLatitude)
+  const [longitude, setLongitude] = useState<number | undefined>(initialLongitude)
+  const [takenAt, setTakenAt] = useState(initialTakenAt || '')
   const [userFeeling, setUserFeeling] = useState('')
   const [focusAreas, setFocusAreas] = useState<FocusAreaId[]>([])
   const [customQuestion, setCustomQuestion] = useState('')
   const [isGeocodingLocation, setIsGeocodingLocation] = useState(false)
   const [isGettingBrowserLocation, setIsGettingBrowserLocation] = useState(false)
+
+  // 如果有初始坐标，自动进行逆地理编码
+  useEffect(() => {
+    if (initialLatitude && initialLongitude && !location) {
+      setIsGeocodingLocation(true)
+      reverseGeocode(initialLatitude, initialLongitude)
+        .then((result) => {
+          if (result?.location) {
+            setLocation(result.location)
+          }
+        })
+        .catch((error) => {
+          console.error('Initial reverse geocode failed:', error)
+        })
+        .finally(() => {
+          setIsGeocodingLocation(false)
+        })
+    }
+  }, [initialLatitude, initialLongitude])
 
   // 处理图片元数据提取
   const handleMetadataExtracted = useCallback(async (metadata: ImageMetadata) => {
@@ -122,15 +153,27 @@ export function UploadForm({ onSubmit, isLoading }: UploadFormProps) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      {/* 图片上传 */}
+      {/* 图片上传/预览 */}
       <div className="space-y-2">
         <Label className="text-base font-medium">街景照片</Label>
-        <ImageUploader
-          value={imageBase64}
-          onChange={setImageBase64}
-          onMetadataExtracted={handleMetadataExtracted}
-          disabled={isLoading}
-        />
+        {initialImage ? (
+          // 从相机传入的图片，显示预览
+          <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-neutral-100">
+            <img
+              src={initialImage}
+              alt="预览"
+              className="w-full h-full object-cover"
+            />
+          </div>
+        ) : (
+          // 没有初始图片，显示上传器
+          <ImageUploader
+            value={imageBase64}
+            onChange={setImageBase64}
+            onMetadataExtracted={handleMetadataExtracted}
+            disabled={isLoading}
+          />
+        )}
       </div>
 
       {/* 地点输入 */}

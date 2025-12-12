@@ -156,7 +156,7 @@ export default function MapPage() {
                   <span className="shrink-0">{formatDate(selectedReading.created_at)}</span>
                 </div>
                 <p className="text-sm text-neutral-800 line-clamp-2 leading-relaxed">
-                  {selectedReading.analysis.summary}
+                  {selectedReading.analysis?.summary || selectedReading.user_feeling || selectedReading.location_text}
                 </p>
               </div>
 

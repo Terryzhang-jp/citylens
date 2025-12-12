@@ -119,7 +119,7 @@ export default function ReadingDetailPage() {
 
         await navigator.share({
           title: `CityLens - ${reading.location_text}`,
-          text: reading.analysis.summary,
+          text: reading.analysis?.summary || reading.location_text,
           files: [file],
         })
       } catch (error) {
@@ -142,7 +142,9 @@ export default function ReadingDetailPage() {
     return null
   }
 
-  const hasBoundingBoxes = reading.analysis.details?.some((d) => d.boundingBox) ?? false
+  // 判断记录类型
+  const isQuickReading = reading.reading_type === 'quick' || !reading.analysis
+  const hasBoundingBoxes = reading.analysis?.details?.some((d) => d.boundingBox) ?? false
   const hasAnnotatedImage = !!reading.annotated_image_url
 
   // 获取当前显示的图片
@@ -162,7 +164,9 @@ export default function ReadingDetailPage() {
             <Link href="/">
               <Compass className="w-6 h-6 text-primary" />
             </Link>
-            <h1 className="text-lg font-semibold">分析详情</h1>
+            <h1 className="text-lg font-semibold">
+              {isQuickReading ? '观察记录' : '分析详情'}
+            </h1>
           </div>
           <UserMenu />
         </div>
@@ -196,7 +200,7 @@ export default function ReadingDetailPage() {
         {/* 图片展示区 */}
         <div className="relative rounded-xl overflow-hidden bg-muted">
           <div className="relative w-full">
-            {viewMode === 'interactive' && hasBoundingBoxes ? (
+            {viewMode === 'interactive' && hasBoundingBoxes && reading.analysis?.details ? (
               <InteractiveImage
                 src={reading.image_url}
                 details={reading.analysis.details}
@@ -320,70 +324,89 @@ export default function ReadingDetailPage() {
 
         <Separator className="my-4" />
 
-        {/* 总结 */}
-        <Card className="bg-muted/30 border-none shadow-sm">
-          <CardContent className="p-4">
-            <p className="text-sm leading-relaxed text-foreground/90">
-              {reading.analysis.summary}
-            </p>
-          </CardContent>
-        </Card>
-
-        {/* 用户感受回应 */}
-        {reading.user_feeling && reading.analysis.userFeelingResponse && (
-          <Card className="border-primary/20 bg-primary/5 mt-4">
+        {/* 用户感受（快速记录显示） */}
+        {reading.user_feeling && isQuickReading && (
+          <Card className="border-primary/20 bg-primary/5">
             <CardContent className="p-4">
               <div className="flex gap-3">
                 <Quote className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-                <div className="space-y-2">
-                  <p className="text-sm text-muted-foreground">
-                    你说：&ldquo;{reading.user_feeling}&rdquo;
-                  </p>
-                  <p className="text-sm leading-relaxed">
-                    {reading.analysis.userFeelingResponse}
-                  </p>
-                </div>
+                <p className="text-sm leading-relaxed">
+                  {reading.user_feeling}
+                </p>
               </div>
             </CardContent>
           </Card>
         )}
 
-        {/* 细节列表 */}
-        <div className="space-y-3 mt-4">
-          {reading.analysis.details && reading.analysis.details.length > 0 ? (
-            <>
-              <h2 className="text-lg font-semibold">
-                发现 {reading.analysis.details.length} 个城市细节
-              </h2>
-              <div className="space-y-3">
-                {reading.analysis.details.map((detail, index) => (
-                  <div
-                    key={detail.id}
-                    ref={(el) => {
-                      if (el) detailRefs.current.set(detail.id, el)
-                    }}
-                    className="transition-all duration-300"
-                  >
-                    <DetailCard
-                      detail={detail}
-                      index={index}
-                      defaultExpanded={index === 0}
-                      location={reading.location_text}
-                    />
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <Card className="border-dashed">
-              <CardContent className="p-6 text-center">
-                <p className="text-muted-foreground">
-                  这张图片中没有发现明显的城市细节可供分析
+        {/* AI 分析内容（仅分析记录显示） */}
+        {!isQuickReading && reading.analysis && (
+          <>
+            {/* 总结 */}
+            <Card className="bg-muted/30 border-none shadow-sm">
+              <CardContent className="p-4">
+                <p className="text-sm leading-relaxed text-foreground/90">
+                  {reading.analysis.summary}
                 </p>
               </CardContent>
             </Card>
-          )}
-        </div>
+
+            {/* 用户感受回应 */}
+            {reading.user_feeling && reading.analysis.userFeelingResponse && (
+              <Card className="border-primary/20 bg-primary/5 mt-4">
+                <CardContent className="p-4">
+                  <div className="flex gap-3">
+                    <Quote className="w-5 h-5 text-primary shrink-0 mt-0.5" />
+                    <div className="space-y-2">
+                      <p className="text-sm text-muted-foreground">
+                        你说：&ldquo;{reading.user_feeling}&rdquo;
+                      </p>
+                      <p className="text-sm leading-relaxed">
+                        {reading.analysis.userFeelingResponse}
+                      </p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* 细节列表 */}
+            <div className="space-y-3 mt-4">
+              {reading.analysis.details && reading.analysis.details.length > 0 ? (
+                <>
+                  <h2 className="text-lg font-semibold">
+                    发现 {reading.analysis.details.length} 个城市细节
+                  </h2>
+                  <div className="space-y-3">
+                    {reading.analysis.details.map((detail, index) => (
+                      <div
+                        key={detail.id}
+                        ref={(el) => {
+                          if (el) detailRefs.current.set(detail.id, el)
+                        }}
+                        className="transition-all duration-300"
+                      >
+                        <DetailCard
+                          detail={detail}
+                          index={index}
+                          defaultExpanded={index === 0}
+                          location={reading.location_text}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <Card className="border-dashed">
+                  <CardContent className="p-6 text-center">
+                    <p className="text-muted-foreground">
+                      这张图片中没有发现明显的城市细节可供分析
+                    </p>
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </main>
   )

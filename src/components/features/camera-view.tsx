@@ -1,0 +1,564 @@
+'use client'
+
+import { useEffect, useRef, useState, useCallback } from 'react'
+import { ImagePlus, SwitchCamera, Compass } from 'lucide-react'
+import imageCompression from 'browser-image-compression'
+import exifr from 'exifr'
+import { cn } from '@/lib/utils'
+
+export interface CapturedImage {
+  base64: string
+  takenAt?: string
+  latitude?: number
+  longitude?: number
+}
+
+interface CameraViewProps {
+  onCapture: (image: CapturedImage) => void
+  onClose?: () => void
+}
+
+// 滤镜预设定义
+interface FilterPreset {
+  id: string
+  name: string
+  nameEn: string
+  filter: string // CSS filter 值
+}
+
+const FILTER_PRESETS: FilterPreset[] = [
+  {
+    id: 'normal',
+    name: '原片',
+    nameEn: 'Normal',
+    filter: 'none',
+  },
+  {
+    id: 'bw',
+    name: '黑白',
+    nameEn: 'B&W',
+    filter: 'grayscale(100%) contrast(1.1)',
+  },
+  {
+    id: 'film',
+    name: '胶片',
+    nameEn: 'Film',
+    filter: 'saturate(0.85) contrast(1.05) brightness(1.05) sepia(0.15)',
+  },
+  {
+    id: 'cinematic',
+    name: '电影',
+    nameEn: 'Cinematic',
+    filter: 'saturate(0.9) contrast(1.15) brightness(0.95) sepia(0.1)',
+  },
+  {
+    id: 'vintage',
+    name: '复古',
+    nameEn: 'Vintage',
+    filter: 'sepia(0.35) contrast(0.9) brightness(1.05) saturate(0.9)',
+  },
+  {
+    id: 'vivid',
+    name: '鲜艳',
+    nameEn: 'Vivid',
+    filter: 'saturate(1.4) contrast(1.1) brightness(1.02)',
+  },
+  {
+    id: 'cool',
+    name: '冷调',
+    nameEn: 'Cool',
+    filter: 'saturate(0.9) brightness(1.02) hue-rotate(-10deg) contrast(1.05)',
+  },
+]
+
+// 取景框角落组件
+function ViewfinderCorner({ position }: { position: 'tl' | 'tr' | 'bl' | 'br' }) {
+  const positionClasses = {
+    tl: 'top-0 left-0 border-t-2 border-l-2 rounded-tl-2xl',
+    tr: 'top-0 right-0 border-t-2 border-r-2 rounded-tr-2xl',
+    bl: 'bottom-0 left-0 border-b-2 border-l-2 rounded-bl-2xl',
+    br: 'bottom-0 right-0 border-b-2 border-r-2 rounded-br-2xl',
+  }
+
+  return (
+    <div
+      className={cn(
+        'absolute w-8 h-8 border-primary',
+        positionClasses[position]
+      )}
+    />
+  )
+}
+
+export function CameraView({ onCapture, onClose }: CameraViewProps) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const viewfinderRef = useRef<HTMLDivElement>(null)
+  const [stream, setStream] = useState<MediaStream | null>(null)
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment')
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [isCapturing, setIsCapturing] = useState(false)
+
+  // 滤镜状态
+  const [currentFilterIndex, setCurrentFilterIndex] = useState(0)
+  const [showFilterName, setShowFilterName] = useState(false)
+  const filterNameTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+
+  // 滑动手势状态
+  const touchStartX = useRef<number>(0)
+  const touchEndX = useRef<number>(0)
+
+  const currentFilter = FILTER_PRESETS[currentFilterIndex]
+
+  // 显示滤镜名称（带自动隐藏）
+  const showFilterNameTemporarily = useCallback(() => {
+    setShowFilterName(true)
+    if (filterNameTimeoutRef.current) {
+      clearTimeout(filterNameTimeoutRef.current)
+    }
+    filterNameTimeoutRef.current = setTimeout(() => {
+      setShowFilterName(false)
+    }, 1500)
+  }, [])
+
+  // 切换到下一个滤镜
+  const nextFilter = useCallback(() => {
+    setCurrentFilterIndex((prev) => (prev + 1) % FILTER_PRESETS.length)
+    showFilterNameTemporarily()
+  }, [showFilterNameTemporarily])
+
+  // 切换到上一个滤镜
+  const prevFilter = useCallback(() => {
+    setCurrentFilterIndex((prev) => (prev - 1 + FILTER_PRESETS.length) % FILTER_PRESETS.length)
+    showFilterNameTemporarily()
+  }, [showFilterNameTemporarily])
+
+  // 处理触摸开始
+  const handleTouchStart = useCallback((e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX
+  }, [])
+
+  // 处理触摸结束
+  const handleTouchEnd = useCallback((e: React.TouchEvent) => {
+    touchEndX.current = e.changedTouches[0].clientX
+    const diff = touchStartX.current - touchEndX.current
+    const threshold = 50 // 最小滑动距离
+
+    if (Math.abs(diff) > threshold) {
+      if (diff > 0) {
+        // 向左滑动 -> 下一个滤镜
+        nextFilter()
+      } else {
+        // 向右滑动 -> 上一个滤镜
+        prevFilter()
+      }
+    }
+  }, [nextFilter, prevFilter])
+
+  // 启动相机
+  const startCamera = useCallback(async () => {
+    setIsLoading(true)
+    setError(null)
+
+    try {
+      // 先停止之前的流
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop())
+      }
+
+      const mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode,
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+        audio: false,
+      })
+
+      setStream(mediaStream)
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = mediaStream
+      }
+    } catch (err) {
+      console.error('Camera error:', err)
+      setError('无法访问相机，请检查权限设置')
+    } finally {
+      setIsLoading(false)
+    }
+  }, [facingMode, stream])
+
+  // 初始化相机
+  useEffect(() => {
+    startCamera()
+
+    return () => {
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop())
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [facingMode])
+
+  // 清理定时器
+  useEffect(() => {
+    return () => {
+      if (filterNameTimeoutRef.current) {
+        clearTimeout(filterNameTimeoutRef.current)
+      }
+    }
+  }, [])
+
+  // 切换前后摄像头
+  const switchCamera = useCallback(() => {
+    setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
+  }, [])
+
+  // 拍照（带滤镜）
+  const capturePhoto = useCallback(async () => {
+    if (!videoRef.current || !canvasRef.current || isCapturing) return
+
+    setIsCapturing(true)
+
+    try {
+      const video = videoRef.current
+      const canvas = canvasRef.current
+      const ctx = canvas.getContext('2d')
+
+      if (!ctx) return
+
+      // 设置 canvas 尺寸
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+
+      // 应用滤镜
+      ctx.filter = currentFilter.filter
+
+      // 绘制视频帧
+      ctx.drawImage(video, 0, 0)
+
+      // 重置滤镜
+      ctx.filter = 'none'
+
+      // 转换为 base64
+      const base64 = canvas.toDataURL('image/jpeg', 0.9)
+
+      // 获取当前时间
+      const takenAt = new Date().toISOString().split('T')[0]
+
+      onCapture({
+        base64,
+        takenAt,
+      })
+    } finally {
+      setIsCapturing(false)
+    }
+  }, [isCapturing, onCapture, currentFilter])
+
+  // 提取 EXIF 元数据
+  const extractMetadata = async (file: File) => {
+    try {
+      const exif = await exifr.parse(file, {
+        pick: ['DateTimeOriginal', 'CreateDate', 'GPSLatitude', 'GPSLongitude'],
+        gps: true,
+      })
+
+      let takenAt: string | undefined
+      let latitude: number | undefined
+      let longitude: number | undefined
+
+      if (exif) {
+        const dateTime = exif.DateTimeOriginal || exif.CreateDate
+        if (dateTime instanceof Date) {
+          takenAt = dateTime.toISOString().split('T')[0]
+        }
+
+        if (typeof exif.latitude === 'number' && typeof exif.longitude === 'number') {
+          latitude = exif.latitude
+          longitude = exif.longitude
+        }
+      }
+
+      return { takenAt, latitude, longitude }
+    } catch {
+      return {}
+    }
+  }
+
+  // 处理相册选择（带滤镜）
+  const handleFileSelect = useCallback(
+    async (files: FileList | null) => {
+      if (!files || files.length === 0) return
+
+      const file = files[0]
+      if (!file.type.startsWith('image/')) return
+
+      setIsCapturing(true)
+
+      try {
+        // 提取 EXIF
+        const metadata = await extractMetadata(file)
+
+        // 压缩图片
+        const options = {
+          maxSizeMB: 2,
+          maxWidthOrHeight: 2048,
+          useWebWorker: true,
+          fileType: 'image/jpeg' as const,
+        }
+
+        const compressedFile = await imageCompression(file, options)
+
+        // 如果有滤镜，应用滤镜
+        if (currentFilter.filter !== 'none') {
+          // 创建图片元素
+          const img = new Image()
+          const reader = new FileReader()
+
+          reader.onload = (e) => {
+            img.onload = () => {
+              const canvas = document.createElement('canvas')
+              const ctx = canvas.getContext('2d')
+              if (!ctx) return
+
+              canvas.width = img.width
+              canvas.height = img.height
+              ctx.filter = currentFilter.filter
+              ctx.drawImage(img, 0, 0)
+              ctx.filter = 'none'
+
+              const base64 = canvas.toDataURL('image/jpeg', 0.9)
+              onCapture({
+                base64,
+                ...metadata,
+              })
+            }
+            img.src = e.target?.result as string
+          }
+          reader.readAsDataURL(compressedFile)
+        } else {
+          // 无滤镜，直接使用
+          const reader = new FileReader()
+          reader.onload = (e) => {
+            const base64 = e.target?.result as string
+            onCapture({
+              base64,
+              ...metadata,
+            })
+          }
+          reader.readAsDataURL(compressedFile)
+        }
+      } catch (error) {
+        console.error('Failed to process image:', error)
+      } finally {
+        setIsCapturing(false)
+      }
+    },
+    [onCapture, currentFilter]
+  )
+
+  // 选择特定滤镜
+  const selectFilter = useCallback((index: number) => {
+    setCurrentFilterIndex(index)
+    showFilterNameTemporarily()
+  }, [showFilterNameTemporarily])
+
+  return (
+    <div className="fixed inset-0 bg-neutral-100 z-50 flex flex-col">
+      {/* 隐藏的文件输入 */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => handleFileSelect(e.target.files)}
+      />
+
+      {/* 隐藏的 canvas 用于拍照 */}
+      <canvas ref={canvasRef} className="hidden" />
+
+      {/* 主内容区域 */}
+      <div className="flex-1 flex flex-col px-4 pt-safe">
+        {/* 顶部标题栏 */}
+        <div className="h-14 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Compass className="w-6 h-6 text-primary" />
+            <span className="font-semibold text-lg">CityLens</span>
+          </div>
+          <button
+            type="button"
+            onClick={switchCamera}
+            className="p-2 rounded-full hover:bg-neutral-200 transition-colors"
+            disabled={isLoading}
+          >
+            <SwitchCamera className="w-5 h-5 text-neutral-600" />
+          </button>
+        </div>
+
+        {/* 取景框区域 */}
+        <div className="flex-1 flex items-center justify-center py-4">
+          <div
+            ref={viewfinderRef}
+            className="relative w-full max-w-sm aspect-[3/4] bg-neutral-200 rounded-3xl overflow-hidden shadow-lg"
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+          >
+            {/* 视频预览（带滤镜） */}
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              style={{ filter: currentFilter.filter }}
+              className={cn(
+                'absolute inset-0 w-full h-full object-cover transition-[filter] duration-300',
+                isLoading && 'opacity-0'
+              )}
+              onLoadedData={() => setIsLoading(false)}
+            />
+
+            {/* 取景框角落 */}
+            <div className="absolute inset-4 pointer-events-none">
+              <ViewfinderCorner position="tl" />
+              <ViewfinderCorner position="tr" />
+              <ViewfinderCorner position="bl" />
+              <ViewfinderCorner position="br" />
+            </div>
+
+            {/* LIVE 指示器 */}
+            {!isLoading && !error && (
+              <div className="absolute top-4 right-4 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-sm">
+                <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                <span className="text-xs font-medium text-white">LIVE</span>
+              </div>
+            )}
+
+            {/* 滤镜名称显示 */}
+            {showFilterName && !isLoading && !error && (
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 px-4 py-2 rounded-full bg-black/50 backdrop-blur-sm">
+                <span className="text-white font-medium">{currentFilter.name}</span>
+              </div>
+            )}
+
+            {/* 滑动提示 */}
+            {!isLoading && !error && !showFilterName && (
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-black/30 backdrop-blur-sm">
+                <span className="text-xs text-white/80">← 滑动切换滤镜 →</span>
+              </div>
+            )}
+
+            {/* 加载状态 */}
+            {isLoading && (
+              <div className="absolute inset-0 flex items-center justify-center bg-neutral-200">
+                <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+              </div>
+            )}
+
+            {/* 错误提示 */}
+            {error && (
+              <div className="absolute inset-0 flex items-center justify-center bg-neutral-200 p-6">
+                <div className="text-center">
+                  <p className="text-neutral-600 text-sm mb-4">{error}</p>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-4 py-2 bg-primary text-white rounded-full text-sm font-medium"
+                  >
+                    从相册选择
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 滤镜选择器 */}
+        <div className="py-3">
+          <div className="flex justify-center gap-2 overflow-x-auto no-scrollbar">
+            {FILTER_PRESETS.map((filter, index) => (
+              <button
+                key={filter.id}
+                type="button"
+                onClick={() => selectFilter(index)}
+                className={cn(
+                  'flex flex-col items-center gap-1 px-3 py-2 rounded-xl transition-all',
+                  currentFilterIndex === index
+                    ? 'bg-primary/10'
+                    : 'hover:bg-neutral-200'
+                )}
+              >
+                <div
+                  className={cn(
+                    'w-12 h-12 rounded-full border-2 overflow-hidden',
+                    currentFilterIndex === index
+                      ? 'border-primary'
+                      : 'border-neutral-200'
+                  )}
+                >
+                  {/* 滤镜预览缩略图 */}
+                  <div
+                    className="w-full h-full bg-gradient-to-br from-neutral-300 to-neutral-400"
+                    style={{ filter: filter.filter }}
+                  />
+                </div>
+                <span
+                  className={cn(
+                    'text-xs',
+                    currentFilterIndex === index
+                      ? 'text-primary font-medium'
+                      : 'text-neutral-500'
+                  )}
+                >
+                  {filter.name}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 底部操作区 */}
+      <div className="px-4 pb-safe">
+        <div className="flex items-center justify-center gap-6 py-6">
+          {/* 相册按钮 */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className={cn(
+              'w-14 h-14 rounded-full bg-white border-2 border-neutral-200',
+              'flex items-center justify-center',
+              'shadow-sm hover:shadow transition-shadow',
+              'disabled:opacity-50'
+            )}
+            disabled={isCapturing}
+          >
+            <ImagePlus className="w-6 h-6 text-neutral-600" />
+          </button>
+
+          {/* 拍照按钮 */}
+          <button
+            type="button"
+            onClick={capturePhoto}
+            disabled={isLoading || isCapturing || !!error}
+            className={cn(
+              'w-20 h-20 rounded-full',
+              'bg-primary shadow-lg',
+              'flex items-center justify-center',
+              'transition-all active:scale-95',
+              'disabled:opacity-50 disabled:cursor-not-allowed'
+            )}
+          >
+            <div className="w-16 h-16 rounded-full border-4 border-white/30 flex items-center justify-center">
+              <div className="w-12 h-12 rounded-full bg-white" />
+            </div>
+          </button>
+
+          {/* 占位，保持居中 */}
+          <div className="w-14 h-14" />
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -24,9 +24,12 @@ CREATE TABLE IF NOT EXISTS readings (
   user_feeling TEXT,
   focus_areas TEXT[],
   custom_question TEXT,
-  
-  -- AI 分析结果
-  analysis JSONB NOT NULL DEFAULT '{}',
+
+  -- 记录类型: 'quick' (快速记录) 或 'analyzed' (AI 分析)
+  reading_type TEXT NOT NULL DEFAULT 'analyzed',
+
+  -- AI 分析结果 (快速记录时为空)
+  analysis JSONB DEFAULT NULL,
   
   -- 公开设置（用于未来的 CityLens Map）
   is_public BOOLEAN NOT NULL DEFAULT false,

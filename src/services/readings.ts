@@ -4,7 +4,7 @@
  */
 
 import { getSupabaseBrowserClient, getPublicUrl } from '@/lib/supabase'
-import type { DbReading, CreateReadingInput } from '@/types/database'
+import type { DbReading, CreateReadingInput, ReadingType } from '@/types/database'
 
 /**
  * 将 base64 图片上传到 Supabase Storage
@@ -72,6 +72,38 @@ export async function createReading(
   }
 
   return data as DbReading
+}
+
+/**
+ * 快速保存记录（不经过 AI 分析）
+ */
+export interface QuickSaveInput {
+  imageBase64: string
+  locationText: string
+  latitude?: number
+  longitude?: number
+  takenAt?: string
+  userFeeling?: string
+}
+
+export async function createQuickReading(
+  userId: string,
+  input: QuickSaveInput
+): Promise<DbReading> {
+  // 上传图片
+  const imageUrl = await uploadImage(userId, input.imageBase64)
+
+  // 创建记录
+  return createReading(userId, {
+    image_url: imageUrl,
+    location_text: input.locationText,
+    latitude: input.latitude,
+    longitude: input.longitude,
+    taken_at: input.takenAt,
+    user_feeling: input.userFeeling,
+    reading_type: 'quick',
+    analysis: null,
+  })
 }
 
 /**
