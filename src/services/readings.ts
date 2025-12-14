@@ -188,6 +188,25 @@ export async function deleteReading(id: string): Promise<void> {
 }
 
 /**
+ * 更新记录的标签
+ */
+export async function updateReadingTags(
+  id: string,
+  tags: string[]
+): Promise<void> {
+  const supabase = getSupabaseBrowserClient()
+
+  const { error } = await supabase
+    .from('readings')
+    .update({ tags } as Record<string, unknown>)
+    .eq('id', id)
+
+  if (error) {
+    throw new Error(`Failed to update tags: ${error.message}`)
+  }
+}
+
+/**
  * 获取公开的分析记录（用于 CityLens Map）
  */
 export async function getPublicReadings(

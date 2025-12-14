@@ -1,11 +1,14 @@
 'use client'
 
+import { useState } from 'react'
 import { cn } from '@/lib/utils'
-import type { ReadingStatus } from '@/types'
+import type { ReadingStatus, CoVeStep, CoVeAgentState } from '@/types'
 
 interface LoadingStateProps {
   status: ReadingStatus
   className?: string
+  agentState?: CoVeAgentState
+  steps?: CoVeStep[]
 }
 
 const STATUS_CONFIG = {
@@ -36,8 +39,37 @@ const STATUS_CONFIG = {
   },
 }
 
-export function LoadingState({ status, className }: LoadingStateProps) {
+const STEP_ICONS: Record<string, string> = {
+  observer: '👁️',
+  factChecker: '📚',
+  // 旧版兼容
+  perceiver: '👁️',
+  searcher: '🔍',
+  critic: '🧐',
+  synthesizer: '📝',
+}
+
+export function LoadingState({ status, className, agentState, steps }: LoadingStateProps) {
+  const [expanded, setExpanded] = useState(true)
   const config = STATUS_CONFIG[status]
+
+  // 计算进度：如果有 agent 状态，基于步骤计算
+  const calculateProgress = () => {
+    if (!agentState || !steps || steps.length === 0) {
+      return config.progress
+    }
+    const completedCount = agentState.completedSteps.length
+    const currentStepBonus = agentState.currentStep ? 0.5 : 0
+    const totalSteps = steps.length
+    // 分析阶段占 20-70%，标注阶段占 70-100%
+    if (status === 'analyzing') {
+      return 20 + ((completedCount + currentStepBonus) / totalSteps) * 50
+    }
+    return config.progress
+  }
+
+  const progress = calculateProgress()
+  const hasAgentThinking = agentState && steps && steps.length > 0 && status === 'analyzing'
 
   return (
     <div className={cn('flex flex-col items-center justify-center py-12', className)}>
@@ -66,7 +98,7 @@ export function LoadingState({ status, className }: LoadingStateProps) {
             )}
             style={{
               strokeDasharray: 276,
-              strokeDashoffset: 276 - (276 * config.progress) / 100,
+              strokeDashoffset: 276 - (276 * progress) / 100,
             }}
           />
         </svg>
@@ -85,15 +117,74 @@ export function LoadingState({ status, className }: LoadingStateProps) {
       {/* 状态文字 */}
       <h3 className="text-lg font-medium mb-2">{config.title}</h3>
       <p className="text-sm text-muted-foreground text-center max-w-xs">
-        {config.description}
+        {hasAgentThinking && agentState.thinking ? agentState.thinking : config.description}
       </p>
+
+      {/* Agent Thinking 展开区域 */}
+      {hasAgentThinking && (
+        <div className="w-full max-w-md mt-6">
+          <button
+            onClick={() => setExpanded(!expanded)}
+            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors mx-auto"
+          >
+            <span className={cn('transition-transform', expanded && 'rotate-90')}>▶</span>
+            <span>Agent is thinking...</span>
+          </button>
+
+          {expanded && (
+            <div className="mt-4 space-y-3 bg-muted/50 rounded-lg p-4">
+              {steps.map((step) => {
+                const isCompleted = agentState.completedSteps.includes(step.id)
+                const isCurrent = agentState.currentStep === step.id
+                const stepResult = agentState.stepThinking[step.id]
+
+                return (
+                  <div
+                    key={step.id}
+                    className={cn(
+                      'flex items-start gap-3 p-2 rounded-md transition-colors',
+                      isCurrent && 'bg-primary/10',
+                      isCompleted && 'opacity-70'
+                    )}
+                  >
+                    {/* 状态图标 */}
+                    <div className="flex-shrink-0 w-6 h-6 flex items-center justify-center">
+                      {isCompleted ? (
+                        <span className="text-green-500">✓</span>
+                      ) : isCurrent ? (
+                        <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <span className="text-muted-foreground/50">○</span>
+                      )}
+                    </div>
+
+                    {/* 步骤内容 */}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span>{STEP_ICONS[step.id] || '⚡'}</span>
+                        <span className="font-medium text-sm">{step.name}</span>
+                        <span className="text-xs text-muted-foreground">- {step.description}</span>
+                      </div>
+                      {(isCurrent || isCompleted) && (
+                        <p className="text-xs text-muted-foreground mt-1 pl-6">
+                          {isCurrent ? agentState.thinking : stepResult}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 进度条 */}
       {status !== 'failed' && status !== 'completed' && (
         <div className="w-48 h-1.5 bg-muted rounded-full mt-6 overflow-hidden">
           <div
             className="h-full bg-primary rounded-full transition-all duration-500"
-            style={{ width: `${config.progress}%` }}
+            style={{ width: `${progress}%` }}
           />
         </div>
       )}

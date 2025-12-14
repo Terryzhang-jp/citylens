@@ -30,7 +30,10 @@ CREATE TABLE IF NOT EXISTS readings (
 
   -- AI 分析结果 (快速记录时为空)
   analysis JSONB DEFAULT NULL,
-  
+
+  -- AI 自动生成的标签（最多3个）
+  tags TEXT[] DEFAULT NULL,
+
   -- 公开设置（用于未来的 CityLens Map）
   is_public BOOLEAN NOT NULL DEFAULT false,
   
@@ -45,8 +48,12 @@ CREATE INDEX IF NOT EXISTS readings_created_at_idx ON readings(created_at DESC);
 CREATE INDEX IF NOT EXISTS readings_is_public_idx ON readings(is_public) WHERE is_public = true;
 
 -- 地理位置索引（用于未来的地图查询）
-CREATE INDEX IF NOT EXISTS readings_location_idx ON readings(latitude, longitude) 
+CREATE INDEX IF NOT EXISTS readings_location_idx ON readings(latitude, longitude)
   WHERE latitude IS NOT NULL AND longitude IS NOT NULL;
+
+-- 标签索引（用于搜索）
+CREATE INDEX IF NOT EXISTS readings_tags_idx ON readings USING GIN(tags)
+  WHERE tags IS NOT NULL;
 
 -- 3. 启用 Row Level Security
 ALTER TABLE readings ENABLE ROW LEVEL SECURITY;

@@ -1,10 +1,12 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { ImagePlus, SwitchCamera, Compass } from 'lucide-react'
+import { ImagePlus, SwitchCamera, Compass, Grid3X3, Circle, Eye } from 'lucide-react'
 import imageCompression from 'browser-image-compression'
 import exifr from 'exifr'
 import { cn } from '@/lib/utils'
+import { Slider } from '@/components/ui/slider'
+import { ObserveMode } from './observe-mode'
 
 export interface CapturedImage {
   base64: string
@@ -23,7 +25,13 @@ interface FilterPreset {
   id: string
   name: string
   nameEn: string
-  filter: string // CSS filter 值
+  // 滤镜参数（用于强度插值）
+  grayscale?: number
+  sepia?: number
+  saturate?: number
+  contrast?: number
+  brightness?: number
+  hueRotate?: number
 }
 
 const FILTER_PRESETS: FilterPreset[] = [
@@ -31,45 +39,95 @@ const FILTER_PRESETS: FilterPreset[] = [
     id: 'normal',
     name: '原片',
     nameEn: 'Normal',
-    filter: 'none',
   },
   {
     id: 'bw',
     name: '黑白',
     nameEn: 'B&W',
-    filter: 'grayscale(100%) contrast(1.1)',
+    grayscale: 100,
+    contrast: 1.1,
   },
   {
     id: 'film',
     name: '胶片',
     nameEn: 'Film',
-    filter: 'saturate(0.85) contrast(1.05) brightness(1.05) sepia(0.15)',
+    saturate: 0.85,
+    contrast: 1.05,
+    brightness: 1.05,
+    sepia: 15,
   },
   {
     id: 'cinematic',
     name: '电影',
     nameEn: 'Cinematic',
-    filter: 'saturate(0.9) contrast(1.15) brightness(0.95) sepia(0.1)',
+    saturate: 0.9,
+    contrast: 1.15,
+    brightness: 0.95,
+    sepia: 10,
   },
   {
     id: 'vintage',
     name: '复古',
     nameEn: 'Vintage',
-    filter: 'sepia(0.35) contrast(0.9) brightness(1.05) saturate(0.9)',
+    sepia: 35,
+    contrast: 0.9,
+    brightness: 1.05,
+    saturate: 0.9,
   },
   {
     id: 'vivid',
     name: '鲜艳',
     nameEn: 'Vivid',
-    filter: 'saturate(1.4) contrast(1.1) brightness(1.02)',
+    saturate: 1.4,
+    contrast: 1.1,
+    brightness: 1.02,
   },
   {
     id: 'cool',
     name: '冷调',
     nameEn: 'Cool',
-    filter: 'saturate(0.9) brightness(1.02) hue-rotate(-10deg) contrast(1.05)',
+    saturate: 0.9,
+    brightness: 1.02,
+    hueRotate: -10,
+    contrast: 1.05,
   },
 ]
+
+// 构图辅助线类型
+type GridType = 'none' | 'thirds' | 'golden'
+
+// 根据滤镜参数和强度生成 CSS filter 字符串
+function buildFilterString(preset: FilterPreset, intensity: number): string {
+  if (preset.id === 'normal' || intensity === 0) return 'none'
+
+  const scale = intensity / 100
+  const parts: string[] = []
+
+  if (preset.grayscale !== undefined) {
+    parts.push(`grayscale(${preset.grayscale * scale}%)`)
+  }
+  if (preset.sepia !== undefined) {
+    parts.push(`sepia(${preset.sepia * scale}%)`)
+  }
+  if (preset.saturate !== undefined) {
+    // saturate 默认值是 1，需要从 1 插值
+    const value = 1 + (preset.saturate - 1) * scale
+    parts.push(`saturate(${value})`)
+  }
+  if (preset.contrast !== undefined) {
+    const value = 1 + (preset.contrast - 1) * scale
+    parts.push(`contrast(${value})`)
+  }
+  if (preset.brightness !== undefined) {
+    const value = 1 + (preset.brightness - 1) * scale
+    parts.push(`brightness(${value})`)
+  }
+  if (preset.hueRotate !== undefined) {
+    parts.push(`hue-rotate(${preset.hueRotate * scale}deg)`)
+  }
+
+  return parts.length > 0 ? parts.join(' ') : 'none'
+}
 
 // 取景框角落组件
 function ViewfinderCorner({ position }: { position: 'tl' | 'tr' | 'bl' | 'br' }) {
@@ -90,6 +148,34 @@ function ViewfinderCorner({ position }: { position: 'tl' | 'tr' | 'bl' | 'br' })
   )
 }
 
+// 三分法网格
+function ThirdsGrid() {
+  return (
+    <div className="absolute inset-0 pointer-events-none">
+      {/* 垂直线 */}
+      <div className="absolute left-1/3 top-0 bottom-0 w-px bg-white/40" />
+      <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/40" />
+      {/* 水平线 */}
+      <div className="absolute top-1/3 left-0 right-0 h-px bg-white/40" />
+      <div className="absolute top-2/3 left-0 right-0 h-px bg-white/40" />
+    </div>
+  )
+}
+
+// 黄金分割网格 (约 0.382 和 0.618)
+function GoldenGrid() {
+  return (
+    <div className="absolute inset-0 pointer-events-none">
+      {/* 垂直线 */}
+      <div className="absolute left-[38.2%] top-0 bottom-0 w-px bg-amber-400/50" />
+      <div className="absolute left-[61.8%] top-0 bottom-0 w-px bg-amber-400/50" />
+      {/* 水平线 */}
+      <div className="absolute top-[38.2%] left-0 right-0 h-px bg-amber-400/50" />
+      <div className="absolute top-[61.8%] left-0 right-0 h-px bg-amber-400/50" />
+    </div>
+  )
+}
+
 export function CameraView({ onCapture, onClose }: CameraViewProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -103,14 +189,27 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
 
   // 滤镜状态
   const [currentFilterIndex, setCurrentFilterIndex] = useState(0)
+  const [filterIntensity, setFilterIntensity] = useState(100)
   const [showFilterName, setShowFilterName] = useState(false)
   const filterNameTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+
+  // 构图辅助线状态
+  const [gridType, setGridType] = useState<GridType>('none')
+
+  // 观察模式状态
+  const [isObserveMode, setIsObserveMode] = useState(false)
+  const longPressTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const isLongPressRef = useRef(false)
+
+  // 取景框尺寸（用于观察模式）
+  const [viewfinderSize, setViewfinderSize] = useState({ width: 0, height: 0 })
 
   // 滑动手势状态
   const touchStartX = useRef<number>(0)
   const touchEndX = useRef<number>(0)
 
   const currentFilter = FILTER_PRESETS[currentFilterIndex]
+  const currentFilterString = buildFilterString(currentFilter, filterIntensity)
 
   // 显示滤镜名称（带自动隐藏）
   const showFilterNameTemporarily = useCallback(() => {
@@ -126,12 +225,14 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
   // 切换到下一个滤镜
   const nextFilter = useCallback(() => {
     setCurrentFilterIndex((prev) => (prev + 1) % FILTER_PRESETS.length)
+    setFilterIntensity(100) // 重置强度
     showFilterNameTemporarily()
   }, [showFilterNameTemporarily])
 
   // 切换到上一个滤镜
   const prevFilter = useCallback(() => {
     setCurrentFilterIndex((prev) => (prev - 1 + FILTER_PRESETS.length) % FILTER_PRESETS.length)
+    setFilterIntensity(100) // 重置强度
     showFilterNameTemporarily()
   }, [showFilterNameTemporarily])
 
@@ -156,6 +257,37 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
       }
     }
   }, [nextFilter, prevFilter])
+
+  // 切换构图辅助线
+  const toggleGrid = useCallback(() => {
+    setGridType((prev) => {
+      if (prev === 'none') return 'thirds'
+      if (prev === 'thirds') return 'golden'
+      return 'none'
+    })
+  }, [])
+
+  // 退出观察模式
+  const exitObserveMode = useCallback(() => {
+    setIsObserveMode(false)
+  }, [])
+
+  // 更新取景框尺寸
+  useEffect(() => {
+    if (viewfinderRef.current) {
+      const updateSize = () => {
+        if (viewfinderRef.current) {
+          setViewfinderSize({
+            width: viewfinderRef.current.offsetWidth,
+            height: viewfinderRef.current.offsetHeight,
+          })
+        }
+      }
+      updateSize()
+      window.addEventListener('resize', updateSize)
+      return () => window.removeEventListener('resize', updateSize)
+    }
+  }, [])
 
   // 启动相机
   const startCamera = useCallback(async () => {
@@ -208,6 +340,9 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
       if (filterNameTimeoutRef.current) {
         clearTimeout(filterNameTimeoutRef.current)
       }
+      if (longPressTimeoutRef.current) {
+        clearTimeout(longPressTimeoutRef.current)
+      }
     }
   }, [])
 
@@ -233,8 +368,8 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
       canvas.width = video.videoWidth
       canvas.height = video.videoHeight
 
-      // 应用滤镜
-      ctx.filter = currentFilter.filter
+      // 应用滤镜（带强度）
+      ctx.filter = currentFilterString
 
       // 绘制视频帧
       ctx.drawImage(video, 0, 0)
@@ -255,7 +390,28 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
     } finally {
       setIsCapturing(false)
     }
-  }, [isCapturing, onCapture, currentFilter])
+  }, [isCapturing, onCapture, currentFilterString])
+
+  // 长按开始 - 进入观察模式
+  const handleShutterPressStart = useCallback(() => {
+    isLongPressRef.current = false
+    longPressTimeoutRef.current = setTimeout(() => {
+      isLongPressRef.current = true
+      setIsObserveMode(true)
+    }, 500) // 500ms 触发长按
+  }, [])
+
+  // 长按结束
+  const handleShutterPressEnd = useCallback(() => {
+    if (longPressTimeoutRef.current) {
+      clearTimeout(longPressTimeoutRef.current)
+      longPressTimeoutRef.current = null
+    }
+    // 如果不是长按，执行拍照
+    if (!isLongPressRef.current && !isObserveMode) {
+      capturePhoto()
+    }
+  }, [isObserveMode, capturePhoto])
 
   // 提取 EXIF 元数据
   const extractMetadata = async (file: File) => {
@@ -312,7 +468,7 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
         const compressedFile = await imageCompression(file, options)
 
         // 如果有滤镜，应用滤镜
-        if (currentFilter.filter !== 'none') {
+        if (currentFilterString !== 'none') {
           // 创建图片元素
           const img = new Image()
           const reader = new FileReader()
@@ -325,7 +481,7 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
 
               canvas.width = img.width
               canvas.height = img.height
-              ctx.filter = currentFilter.filter
+              ctx.filter = currentFilterString
               ctx.drawImage(img, 0, 0)
               ctx.filter = 'none'
 
@@ -356,12 +512,13 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
         setIsCapturing(false)
       }
     },
-    [onCapture, currentFilter]
+    [onCapture, currentFilterString]
   )
 
   // 选择特定滤镜
   const selectFilter = useCallback((index: number) => {
     setCurrentFilterIndex(index)
+    setFilterIntensity(100) // 重置强度
     showFilterNameTemporarily()
   }, [showFilterNameTemporarily])
 
@@ -387,14 +544,32 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
             <Compass className="w-6 h-6 text-primary" />
             <span className="font-semibold text-lg">CityLens</span>
           </div>
-          <button
-            type="button"
-            onClick={switchCamera}
-            className="p-2 rounded-full hover:bg-neutral-200 transition-colors"
-            disabled={isLoading}
-          >
-            <SwitchCamera className="w-5 h-5 text-neutral-600" />
-          </button>
+          <div className="flex items-center gap-1">
+            {/* 构图辅助线切换 */}
+            <button
+              type="button"
+              onClick={toggleGrid}
+              className={cn(
+                'p-2 rounded-full transition-colors',
+                gridType !== 'none' ? 'bg-primary/10 text-primary' : 'hover:bg-neutral-200 text-neutral-600'
+              )}
+            >
+              {gridType === 'golden' ? (
+                <Circle className="w-5 h-5" />
+              ) : (
+                <Grid3X3 className="w-5 h-5" />
+              )}
+            </button>
+            {/* 切换摄像头 */}
+            <button
+              type="button"
+              onClick={switchCamera}
+              className="p-2 rounded-full hover:bg-neutral-200 transition-colors"
+              disabled={isLoading}
+            >
+              <SwitchCamera className="w-5 h-5 text-neutral-600" />
+            </button>
+          </div>
         </div>
 
         {/* 取景框区域 */}
@@ -411,13 +586,17 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
               autoPlay
               playsInline
               muted
-              style={{ filter: currentFilter.filter }}
+              style={{ filter: currentFilterString }}
               className={cn(
                 'absolute inset-0 w-full h-full object-cover transition-[filter] duration-300',
                 isLoading && 'opacity-0'
               )}
               onLoadedData={() => setIsLoading(false)}
             />
+
+            {/* 构图辅助线 */}
+            {gridType === 'thirds' && <ThirdsGrid />}
+            {gridType === 'golden' && <GoldenGrid />}
 
             {/* 取景框角落 */}
             <div className="absolute inset-4 pointer-events-none">
@@ -427,11 +606,20 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
               <ViewfinderCorner position="br" />
             </div>
 
-            {/* LIVE 指示器 */}
+            {/* LIVE 指示器 + 网格类型 */}
             {!isLoading && !error && (
-              <div className="absolute top-4 right-4 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-sm">
-                <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                <span className="text-xs font-medium text-white">LIVE</span>
+              <div className="absolute top-4 right-4 flex items-center gap-2">
+                {gridType !== 'none' && (
+                  <div className="px-2 py-1 rounded-full bg-black/40 backdrop-blur-sm">
+                    <span className="text-xs font-medium text-white">
+                      {gridType === 'thirds' ? '三分法' : '黄金分割'}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-sm">
+                  <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                  <span className="text-xs font-medium text-white">LIVE</span>
+                </div>
               </div>
             )}
 
@@ -471,8 +659,34 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
                 </div>
               </div>
             )}
+
+            {/* 观察模式 */}
+            <ObserveMode
+              isActive={isObserveMode}
+              videoElement={videoRef.current}
+              onExit={exitObserveMode}
+              width={viewfinderSize.width}
+              height={viewfinderSize.height}
+            />
           </div>
         </div>
+
+        {/* 滤镜强度滑块 */}
+        {currentFilter.id !== 'normal' && (
+          <div className="px-4 pb-2">
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-neutral-500 w-8">{filterIntensity}%</span>
+              <Slider
+                value={[filterIntensity]}
+                onValueChange={(value) => setFilterIntensity(value[0])}
+                min={0}
+                max={100}
+                step={1}
+                className="flex-1"
+              />
+            </div>
+          </div>
+        )}
 
         {/* 滤镜选择器 */}
         <div className="py-3">
@@ -500,7 +714,7 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
                   {/* 滤镜预览缩略图 */}
                   <div
                     className="w-full h-full bg-gradient-to-br from-neutral-300 to-neutral-400"
-                    style={{ filter: filter.filter }}
+                    style={{ filter: buildFilterString(filter, 100) }}
                   />
                 </div>
                 <span
@@ -521,6 +735,15 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
 
       {/* 底部操作区 */}
       <div className="px-4 pb-safe">
+        {/* 长按提示 */}
+        {!isLoading && !error && !isObserveMode && (
+          <div className="flex justify-center pb-2">
+            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-200/80">
+              <Eye className="w-3.5 h-3.5 text-neutral-500" />
+              <span className="text-xs text-neutral-500">长按快门进入观察模式</span>
+            </div>
+          </div>
+        )}
         <div className="flex items-center justify-center gap-6 py-6">
           {/* 相册按钮 */}
           <button
@@ -537,17 +760,28 @@ export function CameraView({ onCapture, onClose }: CameraViewProps) {
             <ImagePlus className="w-6 h-6 text-neutral-600" />
           </button>
 
-          {/* 拍照按钮 */}
+          {/* 拍照按钮 - 长按进入观察模式 */}
           <button
             type="button"
-            onClick={capturePhoto}
-            disabled={isLoading || isCapturing || !!error}
+            onTouchStart={handleShutterPressStart}
+            onTouchEnd={handleShutterPressEnd}
+            onMouseDown={handleShutterPressStart}
+            onMouseUp={handleShutterPressEnd}
+            onMouseLeave={() => {
+              // 鼠标移出时取消长按
+              if (longPressTimeoutRef.current) {
+                clearTimeout(longPressTimeoutRef.current)
+                longPressTimeoutRef.current = null
+              }
+            }}
+            disabled={isLoading || isCapturing || !!error || isObserveMode}
             className={cn(
               'w-20 h-20 rounded-full',
               'bg-primary shadow-lg',
               'flex items-center justify-center',
               'transition-all active:scale-95',
-              'disabled:opacity-50 disabled:cursor-not-allowed'
+              'disabled:opacity-50 disabled:cursor-not-allowed',
+              'select-none touch-none' // 防止文本选择和默认触摸行为
             )}
           >
             <div className="w-16 h-16 rounded-full border-4 border-white/30 flex items-center justify-center">

@@ -53,7 +53,9 @@ export const annotateRequestSchema = z.object({
       positionHint: z.string(),
       phenomenon: z.string(),
       reason: z.string(),
-      knowledge: z.string(),
+      // 延伸阅读和旧格式都是可选的，标注只需要位置信息
+      extended: z.string().optional(),
+      knowledge: z.string().optional(),
     })
   ),
 })

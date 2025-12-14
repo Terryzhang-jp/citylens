@@ -11,6 +11,7 @@ import type { AnalysisResult, CityDetail, FocusAreaId } from '@/types'
 const GEMINI_3_PRO = 'gemini-3-pro-preview'
 const NANO_BANANA_PRO = 'gemini-3-pro-image-preview'
 const GEMINI_FLASH = 'gemini-2.5-flash' // 用于快速校验和解释
+const GEMINI_2_FLASH = 'gemini-2.0-flash' // 用于快速打标
 
 // 初始化 Gemini 客户端
 function getGeminiClient() {
@@ -517,5 +518,83 @@ export async function validateImage(imageBase64: string): Promise<{
   } catch {
     // 校验失败时默认通过，让主流程继续
     return { isStreetScene: true }
+  }
+}
+
+// 图片打标 Prompt 模板
+const TAG_PROMPT = `分析这张街景照片，为其生成1-3个最能描述照片内容的中文标签。
+
+要求：
+1. 标签应该简洁、直观，便于分类和搜索
+2. 每个标签2-4个字
+3. 从以下维度选择最相关的：
+   - 场景类型：街道、胡同、商业街、住宅区、公园、地铁站等
+   - 建筑特征：高楼、老建筑、工业风、传统建筑等
+   - 元素特点：招牌、霓虹灯、绿植、涂鸦、自行车等
+   - 氛围感受：复古、现代、文艺、市井、宁静等
+   - 时间特征：夜景、黄昏、雨天等
+4. 不要输出解释，只输出标签
+
+请直接返回 JSON 格式：
+{"tags": ["标签1", "标签2", "标签3"]}`
+
+/**
+ * 使用 Gemini 2.0 Flash 为图片生成标签
+ */
+export async function generateImageTags(imageBase64: string): Promise<string[]> {
+  const client = getGeminiClient()
+
+  const imageData = imageBase64.replace(/^data:image\/\w+;base64,/, '')
+
+  try {
+    const response = await client.models.generateContent({
+      model: GEMINI_2_FLASH,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: TAG_PROMPT },
+            {
+              inlineData: {
+                mimeType: 'image/jpeg',
+                data: imageData,
+              },
+            },
+          ],
+        },
+      ],
+      config: {
+        temperature: 0.3,
+        maxOutputTokens: 200,
+      },
+    })
+
+    const text = response.text || ''
+
+    // 解析响应
+    let jsonStr = text
+    const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/)
+    if (jsonMatch) {
+      jsonStr = jsonMatch[1]
+    }
+
+    // 找到 JSON 对象
+    const jsonStartIndex = jsonStr.indexOf('{')
+    const jsonEndIndex = jsonStr.lastIndexOf('}')
+    if (jsonStartIndex !== -1 && jsonEndIndex !== -1) {
+      jsonStr = jsonStr.slice(jsonStartIndex, jsonEndIndex + 1)
+    }
+
+    const parsed = JSON.parse(jsonStr.trim())
+
+    // 确保返回数组且不超过3个标签
+    if (Array.isArray(parsed.tags)) {
+      return parsed.tags.slice(0, 3)
+    }
+
+    return []
+  } catch (error) {
+    console.error('Failed to generate tags:', error)
+    return []
   }
 }

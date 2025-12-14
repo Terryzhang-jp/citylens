@@ -27,6 +27,7 @@ export interface DbReading {
   custom_question: string | null
   reading_type: ReadingType
   analysis: AnalysisResult | null
+  tags: string[] | null
   is_public: boolean
   created_at: string
   updated_at: string
@@ -47,6 +48,7 @@ export interface CreateReadingInput {
   custom_question?: string | null
   reading_type: ReadingType
   analysis?: AnalysisResult | null
+  tags?: string[] | null
   is_public?: boolean
 }
 
@@ -79,6 +81,7 @@ export type Database = {
           custom_question?: string | null
           reading_type: ReadingType
           analysis?: AnalysisResult | null
+          tags?: string[] | null
           is_public?: boolean
           created_at?: string
           updated_at?: string
@@ -97,6 +100,7 @@ export type Database = {
           custom_question?: string | null
           reading_type?: ReadingType
           analysis?: AnalysisResult | null
+          tags?: string[] | null
           is_public?: boolean
           updated_at?: string
         }

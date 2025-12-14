@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback } from 'react'
-import { ChevronDown, MapPin, Lightbulb, BookOpen, Sparkles, Loader2 } from 'lucide-react'
+import { ChevronDown, MapPin, Lightbulb, BookOpen, Sparkles, Loader2, ExternalLink } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,6 +44,9 @@ export function DetailCard({ detail, index, defaultExpanded = false, location }:
   const [showExplanation, setShowExplanation] = useState(false)
   const color = DETAIL_COLORS[index % DETAIL_COLORS.length]
 
+  // 检查是否有延伸阅读
+  const hasExtended = detail.extended || detail.knowledge
+
   // 请求解释
   const handleExplain = useCallback(async () => {
     // 如果已有解释，直接切换显示
@@ -60,7 +63,7 @@ export function DetailCard({ detail, index, defaultExpanded = false, location }:
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          knowledge: detail.knowledge,
+          knowledge: detail.extended || detail.knowledge,
           context: {
             detailName: detail.name,
             location,
@@ -80,7 +83,7 @@ export function DetailCard({ detail, index, defaultExpanded = false, location }:
     } finally {
       setIsExplaining(false)
     }
-  }, [detail.knowledge, detail.name, location, explanation, showExplanation])
+  }, [detail.extended, detail.knowledge, detail.name, location, explanation, showExplanation])
 
   return (
     <Card
@@ -145,16 +148,36 @@ export function DetailCard({ detail, index, defaultExpanded = false, location }:
               <p className="text-sm leading-relaxed pl-6">{detail.reason}</p>
             </div>
 
-            {/* 知识串联 */}
-            {detail.knowledge && (
-              <div className="space-y-2">
+            {/* 延伸阅读 */}
+            {hasExtended && (
+              <div className="space-y-3">
                 <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                   <BookOpen className="w-4 h-4" />
                   延伸阅读
                 </div>
+
+                {/* 自然段落 */}
                 <p className="text-sm leading-relaxed pl-6 text-muted-foreground">
-                  {detail.knowledge}
+                  {detail.extended || detail.knowledge}
                 </p>
+
+                {/* 引用链接 */}
+                {detail.citations && detail.citations.length > 0 && (
+                  <div className="pl-6 flex flex-wrap gap-2">
+                    {detail.citations.map((citation, i) => (
+                      <a
+                        key={i}
+                        href={citation.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-primary/80 hover:text-primary hover:underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span className="max-w-[200px] truncate">{citation.title}</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
 
                 {/* 深入了解按钮 */}
                 <div className="pl-6">

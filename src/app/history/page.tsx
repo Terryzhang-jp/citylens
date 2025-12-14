@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { Compass, ArrowLeft, MapPin, Calendar, Loader2, Trash2, Camera, Sparkles } from 'lucide-react'
+import { Compass, ArrowLeft, MapPin, Calendar, Loader2, Trash2, Camera, Sparkles, Search, X, Tag } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,6 +30,42 @@ export default function HistoryPage() {
   const [readings, setReadings] = useState<DbReading[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+
+  // 格式化日期（提前定义供搜索使用）
+  const formatDate = (dateStr: string) => {
+    const date = new Date(dateStr)
+    return date.toLocaleDateString('zh-CN', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    })
+  }
+
+  // 搜索过滤
+  const filteredReadings = readings.filter((reading) => {
+    if (!searchQuery.trim()) return true
+
+    const query = searchQuery.toLowerCase()
+
+    // 搜索地点
+    if (reading.location_text.toLowerCase().includes(query)) return true
+
+    // 搜索标签
+    if (reading.tags?.some((tag) => tag.toLowerCase().includes(query))) return true
+
+    // 搜索分析摘要
+    if (reading.analysis?.summary?.toLowerCase().includes(query)) return true
+
+    // 搜索用户感想
+    if (reading.user_feeling?.toLowerCase().includes(query)) return true
+
+    // 搜索日期 (支持如 "2024年" 或 "12月" 格式)
+    const dateStr = formatDate(reading.created_at)
+    if (dateStr.includes(query)) return true
+
+    return false
+  })
 
   // 加载历史记录
   useEffect(() => {
@@ -69,16 +106,6 @@ export default function HistoryPage() {
     }
   }
 
-  // 格式化日期
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr)
-    return date.toLocaleDateString('zh-CN', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    })
-  }
-
   if (isAuthLoading || isLoading) {
     return (
       <main className="min-h-dvh bg-background flex items-center justify-center">
@@ -115,6 +142,29 @@ export default function HistoryPage() {
           返回
         </Button>
 
+        {/* 搜索框 */}
+        {readings.length > 0 && (
+          <div className="relative mb-4">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input
+              type="text"
+              placeholder="搜索地点、标签、日期..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9 pr-9"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
+
         {readings.length === 0 ? (
           <Card className="border-dashed">
             <CardContent className="p-8 text-center">
@@ -129,10 +179,26 @@ export default function HistoryPage() {
         ) : (
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              共 {readings.length} 条记录
+              {searchQuery ? (
+                <>找到 {filteredReadings.length} 条结果</>
+              ) : (
+                <>共 {readings.length} 条记录</>
+              )}
             </p>
 
-            {readings.map((reading) => (
+            {filteredReadings.length === 0 && searchQuery ? (
+              <Card className="border-dashed">
+                <CardContent className="p-6 text-center">
+                  <Search className="w-8 h-8 mx-auto mb-2 text-muted-foreground/50" />
+                  <p className="text-muted-foreground">没有找到匹配的记录</p>
+                  <p className="text-sm text-muted-foreground/70 mt-1">
+                    尝试搜索其他关键词
+                  </p>
+                </CardContent>
+              </Card>
+            ) : null}
+
+            {filteredReadings.map((reading) => (
               <Card
                 key={reading.id}
                 className="overflow-hidden cursor-pointer hover:shadow-md transition-shadow"
@@ -172,6 +238,20 @@ export default function HistoryPage() {
                       <p className="text-sm line-clamp-2">
                         {reading.analysis?.summary || reading.user_feeling || reading.location_text}
                       </p>
+                      {/* 标签 */}
+                      {reading.tags && reading.tags.length > 0 && (
+                        <div className="flex items-center gap-1 mt-1.5 flex-wrap">
+                          <Tag className="w-3 h-3 text-muted-foreground shrink-0" />
+                          {reading.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="text-xs px-1.5 py-0.5 rounded-full bg-secondary text-secondary-foreground"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between mt-2">

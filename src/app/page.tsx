@@ -9,12 +9,32 @@ import { LoadingState } from '@/components/features/loading-state'
 import { ResultView } from '@/components/features/result-view'
 import { UserMenu } from '@/components/features/user-menu'
 import { Button } from '@/components/ui/button'
-import { useAnalysis, type AnalysisState } from '@/hooks/use-analysis'
+import { useCoVeAnalysis, type CoVeAnalysisState } from '@/hooks/use-cove-analysis'
 import { useAuth } from '@/contexts/auth-context'
-import { uploadImage, createReading, createQuickReading } from '@/services/readings'
+import { uploadImage, createReading, createQuickReading, updateReadingTags } from '@/services/readings'
 import { forwardGeocode } from '@/lib/geocoding'
 import { toast } from 'sonner'
 import type { ReadingStatus, FocusAreaId } from '@/types'
+
+// 后台 AI 打标（不阻塞 UI）
+async function generateTagsInBackground(readingId: string, imageUrl: string) {
+  try {
+    const response = await fetch('/api/tag', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageUrl }),
+    })
+
+    if (!response.ok) return
+
+    const data = await response.json()
+    if (data.success && data.tags?.length > 0) {
+      await updateReadingTags(readingId, data.tags)
+    }
+  } catch (error) {
+    console.error('Background tagging failed:', error)
+  }
+}
 
 type ViewState = 'camera' | 'preview' | 'analyze-form' | 'loading' | 'result'
 
@@ -40,11 +60,11 @@ export default function HomePage() {
   const [viewState, setViewState] = useState<ViewState>('camera')
   const [capturedData, setCapturedData] = useState<CapturedData | null>(null)
   const [loadingStatus, setLoadingStatus] = useState<ReadingStatus>('processing')
-  const [result, setResult] = useState<AnalysisState | null>(null)
+  const [result, setResult] = useState<CoVeAnalysisState | null>(null)
   const [formData, setFormData] = useState<FormData | null>(null)
   const [showQuickSaveModal, setShowQuickSaveModal] = useState(false)
 
-  const { analyze, isLoading } = useAnalysis()
+  const { analyze, isLoading, agentState, steps } = useCoVeAnalysis()
   const { user } = useAuth()
 
   // 处理相机拍照/选择
@@ -88,7 +108,7 @@ export default function HomePage() {
           }
         }
 
-        await createQuickReading(user.id, {
+        const reading = await createQuickReading(user.id, {
           imageBase64: capturedData.imageBase64,
           locationText: data.locationText,
           latitude: finalLatitude,
@@ -96,6 +116,9 @@ export default function HomePage() {
           takenAt: data.takenAt,
           userFeeling: data.userFeeling,
         })
+
+        // 后台 AI 打标（不阻塞 UI）
+        generateTagsInBackground(reading.id, reading.image_url)
 
         toast.success('已保存')
         setViewState('camera')
@@ -116,7 +139,7 @@ export default function HomePage() {
 
   // 保存分析记录到数据库
   const saveAnalyzedReading = useCallback(
-    async (data: FormData, analysisResult: AnalysisState) => {
+    async (data: FormData, analysisResult: CoVeAnalysisState) => {
       if (!user || !analysisResult.analysis) return
 
       try {
@@ -144,7 +167,7 @@ export default function HomePage() {
           }
         }
 
-        await createReading(user.id, {
+        const reading = await createReading(user.id, {
           image_url: imageUrl,
           annotated_image_url: annotatedImageUrl,
           location_text: data.location,
@@ -157,6 +180,9 @@ export default function HomePage() {
           reading_type: 'analyzed',
           analysis: analysisResult.analysis,
         })
+
+        // 后台 AI 打标（不阻塞 UI）
+        generateTagsInBackground(reading.id, imageUrl)
 
         toast.success('已保存到历史记录')
       } catch (error) {
@@ -333,8 +359,12 @@ export default function HomePage() {
   if (viewState === 'loading') {
     return (
       <main className="min-h-dvh bg-background flex items-center justify-center">
-        <div className="max-w-lg mx-auto px-4">
-          <LoadingState status={loadingStatus} />
+        <div className="max-w-lg mx-auto px-4 w-full">
+          <LoadingState
+            status={loadingStatus}
+            agentState={agentState}
+            steps={steps}
+          />
         </div>
       </main>
     )

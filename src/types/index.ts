@@ -10,6 +10,12 @@ export interface BoundingBox {
   xMax: number
 }
 
+// 引用来源
+export interface Citation {
+  title: string
+  url: string
+}
+
 // 单个城市细节
 export interface CityDetail {
   id: number
@@ -17,7 +23,9 @@ export interface CityDetail {
   positionHint: string
   phenomenon: string
   reason: string
-  knowledge: string
+  extended?: string       // 延伸阅读（自然段落）
+  knowledge?: string      // 旧格式兼容
+  citations?: Citation[]  // 引用来源列表
   boundingBox?: BoundingBox  // 可点击区域坐标
   isAnnotated?: boolean
 }
@@ -45,6 +53,22 @@ export interface Reading {
 
 // 解读状态
 export type ReadingStatus = 'processing' | 'analyzing' | 'annotating' | 'completed' | 'failed'
+
+// CoVe Agent 步骤
+export interface CoVeStep {
+  id: string
+  name: string
+  description: string
+  thinkingPrompt: string
+}
+
+// CoVe Agent 状态
+export interface CoVeAgentState {
+  currentStep: string | null
+  completedSteps: string[]
+  thinking: string | null
+  stepThinking: Record<string, string>
+}
 
 // 兴趣点/关注维度
 export const FOCUS_AREAS = [
@@ -113,7 +137,7 @@ export interface AnalyzeResponse {
 
 // 知识解释请求
 export interface ExplainRequest {
-  knowledge: string
+  knowledge: string       // 延伸阅读文本
   context: {
     detailName: string
     location: string
