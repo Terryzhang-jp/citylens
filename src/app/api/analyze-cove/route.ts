@@ -51,9 +51,6 @@ export async function POST(request: NextRequest): Promise<NextResponse<AnalyzeRe
 
     const duration = ((Date.now() - startTime) / 1000).toFixed(1);
     console.log(`[CoVe] Analysis completed in ${duration}s, found ${result.details.length} details`);
-    if (result.qualityStats) {
-      console.log(`[CoVe] Quality: HIGH=${result.qualityStats.highConfidence}, MEDIUM=${result.qualityStats.mediumConfidence}, removed/revised=${result.qualityStats.removedOrRevised}`);
-    }
 
     return NextResponse.json({
       success: true,
